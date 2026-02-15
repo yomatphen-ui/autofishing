@@ -1,5 +1,6 @@
--- AUTO FISHING FISCH v7.2 ULTIMATE
--- Safe Mode + No Random Fail Bug
+-- AUTO FISHING FISCH v8.0 ULTIMATE
+-- Multi-Platform Spot Rotation + Safe Mode
+-- Anti Luck Decay: Rotasi 3 spot otomatis
 
 -- Load LinoriaLib
 local repo = 'https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/main/'
@@ -11,51 +12,57 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
 
-print("=== AUTO FISHING v7.2 ULTIMATE ===")
+print("=== AUTO FISHING v8.0 ULTIMATE ===")
+print("=== Multi-Platform Spot Rotation ===")
 
 -- Settings
 getgenv().AutoFishSettings = {
     Enabled = false,
-    Debug = true,  -- Debug ON untuk troubleshooting
-    
-    -- Safe Mode (NEW!)
-    SafeMode = true,  -- Anti-stuck protection
-    StuckTimeout = 30,  -- Reset if stuck for 30s
-    MaxConsecutiveFails = 5,  -- Reset after 5 fails
-    AutoRestart = true,  -- Auto restart if stuck
-    
+    Debug = true,
+
+    -- Safe Mode
+    SafeMode = true,
+    StuckTimeout = 30,
+    MaxConsecutiveFails = 5,
+    AutoRestart = true,
+
     -- Cast
     CastPowerMin = 0.88,
     CastPowerMax = 0.98,
-    CastDelayMin = 0.1,  -- Ultra fast! 0.1s minimum
+    CastDelayMin = 0.1,
     CastDelayMax = 4.0,
-    HoldTimeMin = 0.10,  -- Ultra fast! 0.1s minimum
+    HoldTimeMin = 0.10,
     HoldTimeMax = 1.10,
-    
+
     -- Minigame
     AutoComplete = true,
-    MinigameDelayMin = 3.0,  -- Default 3s, bisa turun ke 0.1s
-    MinigameDelayMax = 6.0,  -- Default 6s
-    
+    MinigameDelayMin = 3.0,
+    MinigameDelayMax = 6.0,
+
     -- Rod
-    AutoDetectRod = true,  -- NEW!
-    UseAnyRod = true,  -- NEW!
-    SpecificRodName = "",  -- Optional
+    AutoDetectRod = true,
+    UseAnyRod = true,
+    SpecificRodName = "",
     UnequipAfterCatch = true,
     UnequipDelay = 0.2,
     ReequipDelay = 0.4,
-    
+
     -- Sell
-    AutoSell = false,  -- NEW!
-    SellInterval = 60,  -- Sell every 60 seconds
-    
-    -- Teleport & Platform (NEW!)
+    AutoSell = false,
+    SellInterval = 60,
+
+    -- Teleport & Platform + SPOT ROTATION
     SafeSpotEnabled = false,
-    SafeSpotPosition = Vector3.new(-48.78, 0.62, -1285.83),  -- Updated position
+    SafeSpotPosition = Vector3.new(-48.78, 0.62, -1285.83),
     CreatePlatform = true,
-    PlatformSize = Vector3.new(20, 1, 20),  -- 20x1x20 studs
-    LockCharacter = true,  -- NEW: Force lock character in place
-    
+    PlatformSize = Vector3.new(20, 1, 20),
+    LockCharacter = true,
+
+    -- Spot Rotation (NEW v8.0!)
+    SpotRotationEnabled = true,
+    SpotRotationInterval = 5,
+    SpotOffset = 30,
+
     -- Anti-Pattern
     RandomPause = true,
     PauseChance = 7,
@@ -72,21 +79,23 @@ local Stats = {
     pauses = 0,
     sells = 0,
     lastSellTime = 0,
-    consecutiveFails = 0,  -- NEW!
-    stuckResets = 0,  -- NEW!
-    lastStateChange = tick(),  -- NEW!
+    consecutiveFails = 0,
+    stuckResets = 0,
+    lastStateChange = tick(),
+    spotCastsAtCurrentSpot = 0,
+    spotRotations = 0,
 }
 
--- State (FIXED - better tracking)
+-- State
 local State = {
     isCasting = false,
     inMinigame = false,
     isEquipping = false,
     isPaused = false,
-    currentState = "Idle",  -- NEW: Better state tracking
+    currentState = "Idle",
     lastCastTime = 0,
     rodEquipped = false,
-    currentRodName = "None"  -- NEW: Track current rod
+    currentRodName = "None"
 }
 
 local function debug(...)
@@ -99,26 +108,25 @@ local function randomDelay(min, max)
     return math.random(min * 100, max * 100) / 100
 end
 
--- Update state (FIXED)
 local function setState(newState)
     State.currentState = newState
-    Stats.lastStateChange = tick()  -- Track state changes
+    Stats.lastStateChange = tick()
     debug("State:", newState)
 end
 
 -- Random pause
 local function randomPause()
     if not getgenv().AutoFishSettings.RandomPause then return end
-    
+
     if math.random(1, 100) <= getgenv().AutoFishSettings.PauseChance then
         State.isPaused = true
         Stats.pauses = Stats.pauses + 1
-        
+
         local pauseTime = randomDelay(
             getgenv().AutoFishSettings.PauseDelayMin,
             getgenv().AutoFishSettings.PauseDelayMax
         )
-        
+
         setState("💤 Paused (" .. string.format("%.1f", pauseTime) .. "s)")
         task.wait(pauseTime)
         State.isPaused = false
@@ -126,21 +134,19 @@ local function randomPause()
     end
 end
 
--- Sell all fish (FIXED WITH CORRECT PATH!)
+-- ==================== SELL ====================
+
 local function sellAllFish()
     debug("=== SELLING ALL FISH ===")
     setState("💰 Selling...")
-    
+
     local success, result = pcall(function()
-        -- CORRECT PATH: GameRemoteFunctions (not GameRemoteEvents!)
         local remoteFunctions = ReplicatedStorage:FindFirstChild("GameRemoteFunctions")
         if not remoteFunctions then
             warn("❌ GameRemoteFunctions not found!")
             return false
         end
-        
-        debug("Found GameRemoteFunctions")
-        
+
         local sellRemote = remoteFunctions:FindFirstChild("SellAllFishFunction")
         if not sellRemote then
             warn("❌ SellAllFishFunction not found!")
@@ -150,48 +156,43 @@ local function sellAllFish()
             end
             return false
         end
-        
-        debug("Found:", sellRemote.Name, "(" .. sellRemote.ClassName .. ")")
-        
-        -- Invoke
+
         local sellResult = sellRemote:InvokeServer()
         debug("Sell result:", sellResult)
-        
+
         Stats.sells = Stats.sells + 1
         Stats.lastSellTime = tick()
-        
+
         debug("✅ Sold! Total:", Stats.sells)
         setState("✅ Sold (#" .. Stats.sells .. ")")
-        
+
         Library:Notify('💰 Sold all fish!', 2)
         return true
     end)
-    
+
     if not success then
         warn("❌ Sell error:", result)
         setState("❌ Sell failed")
         Library:Notify('❌ Sell failed! Check F9', 3)
     end
-    
+
     task.wait(1)
     setState("Ready")
-    
+
     return success
 end
 
--- Auto sell loop (NEW!)
 local function startAutoSell()
     task.spawn(function()
         while true do
-            task.wait(5)  -- Check every 5 seconds
-            
+            task.wait(5)
+
             if not getgenv().AutoFishSettings.AutoSell then
                 continue
             end
-            
-            -- Check if enough time passed
+
             local timeSinceLastSell = tick() - Stats.lastSellTime
-            
+
             if timeSinceLastSell >= getgenv().AutoFishSettings.SellInterval then
                 debug("Auto-sell triggered (interval reached)")
                 sellAllFish()
@@ -200,127 +201,214 @@ local function startAutoSell()
     end)
 end
 
--- SAFE MODE: Anti-Stuck System (NEW!)
-local function emergencyReset()
-    debug("⚠️ EMERGENCY RESET ⚠️")
-    Library:Notify('⚠️ Stuck detected! Resetting...', 3)
-    
-    -- Force reset all states
-    State.isCasting = false
-    State.inMinigame = false
-    State.isEquipping = false
-    State.isPaused = false
-    
-    -- Unequip rod
+-- ==================== ROD FUNCTIONS ====================
+
+local function findAnyRod()
+    local char = LocalPlayer.Character
+    if char then
+        for _, tool in pairs(char:GetChildren()) do
+            if tool:IsA("Tool") and tool:FindFirstChild("Cast") then
+                return tool
+            end
+        end
+    end
+
+    for _, tool in pairs(LocalPlayer.Backpack:GetChildren()) do
+        if tool:IsA("Tool") and tool:FindFirstChild("Cast") then
+            return tool
+        end
+    end
+
+    return nil
+end
+
+local function findRodByName(name)
+    local char = LocalPlayer.Character
+    if char then
+        local tool = char:FindFirstChild(name)
+        if tool and tool:IsA("Tool") and tool:FindFirstChild("Cast") then
+            return tool
+        end
+    end
+
+    local tool = LocalPlayer.Backpack:FindFirstChild(name)
+    if tool and tool:IsA("Tool") and tool:FindFirstChild("Cast") then
+        return tool
+    end
+
+    return nil
+end
+
+local function getRod()
+    if getgenv().AutoFishSettings.UseAnyRod then
+        return findAnyRod()
+    else
+        if getgenv().AutoFishSettings.SpecificRodName ~= "" then
+            return findRodByName(getgenv().AutoFishSettings.SpecificRodName)
+        else
+            return findAnyRod()
+        end
+    end
+end
+
+local function isRodEquipped()
+    local char = LocalPlayer.Character
+    if not char then return false end
+
+    for _, tool in pairs(char:GetChildren()) do
+        if tool:IsA("Tool") and tool:FindFirstChild("Cast") then
+            State.currentRodName = tool.Name
+            return true
+        end
+    end
+
+    State.currentRodName = "None"
+    return false
+end
+
+local function unequipRod()
+    if State.isEquipping then return false end
+
+    setState("Unequipping rod")
+
+    local char = LocalPlayer.Character
+    if not char then return false end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return false end
+
     pcall(function()
-        local char = LocalPlayer.Character
-        if char then
-            local humanoid = char:FindFirstChildOfClass("Humanoid")
-            if humanoid then
-                humanoid:UnequipTools()
-            end
-        end
+        humanoid:UnequipTools()
     end)
-    
-    task.wait(1)
-    
-    -- Re-equip rod
+
+    task.wait(0.15)
     State.rodEquipped = false
-    equipRod()
-    
-    Stats.stuckResets = Stats.stuckResets + 1
-    Stats.consecutiveFails = 0
-    
-    setState("Reset complete")
-    debug("✓ Reset complete!")
+    State.currentRodName = "None"
+    setState("Unequipped")
+    return true
 end
 
--- Safe Mode Monitor (NEW!)
-local function startSafeMode()
-    task.spawn(function()
-        while true do
-            task.wait(5)  -- Check every 5 seconds
-            
-            if not getgenv().AutoFishSettings.SafeMode then
-                continue
-            end
-            
-            if not getgenv().AutoFishSettings.Enabled then
-                continue
-            end
-            
-            -- Check 1: Stuck timeout
-            local timeSinceStateChange = tick() - Stats.lastStateChange
-            if timeSinceStateChange > getgenv().AutoFishSettings.StuckTimeout then
-                warn("⚠️ STUCK DETECTED: No state change for " .. math.floor(timeSinceStateChange) .. "s")
-                
-                if getgenv().AutoFishSettings.AutoRestart then
-                    emergencyReset()
-                else
-                    Library:Notify('⚠️ Stuck detected! Enable Auto Restart', 5)
-                end
-            end
-            
-            -- Check 2: Consecutive fails
-            if Stats.consecutiveFails >= getgenv().AutoFishSettings.MaxConsecutiveFails then
-                warn("⚠️ TOO MANY FAILS: " .. Stats.consecutiveFails .. " consecutive")
-                
-                if getgenv().AutoFishSettings.AutoRestart then
-                    emergencyReset()
-                else
-                    Library:Notify('⚠️ Too many fails! Enable Auto Restart', 5)
-                end
-            end
-            
-            -- Check 3: Rod disappeared
-            if getgenv().AutoFishSettings.Enabled then
-                if not State.inMinigame and not State.isEquipping then
-                    if not isRodEquipped() then
-                        warn("⚠️ ROD MISSING!")
-                        State.rodEquipped = false
-                        equipRod()
-                    end
-                end
+local function equipRod()
+    if State.isEquipping then
+        debug("Already equipping")
+        return false
+    end
+
+    State.isEquipping = true
+    setState("Equipping rod")
+
+    local char = LocalPlayer.Character
+    if not char then
+        State.isEquipping = false
+        return false
+    end
+
+    if isRodEquipped() then
+        State.rodEquipped = true
+        State.isEquipping = false
+
+        local rod = getRod()
+        if rod then
+            local toolReady = rod:FindFirstChild("ToolReady")
+            if toolReady then
+                pcall(function()
+                    toolReady:FireServer(tick())
+                end)
             end
         end
-    end)
+
+        setState("Rod ready")
+        return true
+    end
+
+    local rodTool = getRod()
+
+    if not rodTool then
+        warn("❌ No fishing rod found!")
+        State.isEquipping = false
+        setState("No rod found")
+        return false
+    end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then
+        State.isEquipping = false
+        return false
+    end
+
+    humanoid:EquipTool(rodTool)
+    task.wait(0.3)
+
+    if not isRodEquipped() then
+        warn("❌ Equip failed")
+        State.isEquipping = false
+        setState("Equip failed")
+        return false
+    end
+
+    State.rodEquipped = true
+
+    local equippedRod = getRod()
+    if equippedRod then
+        local toolReady = equippedRod:FindFirstChild("ToolReady")
+        if toolReady then
+            pcall(function()
+                toolReady:FireServer(tick())
+            end)
+            task.wait(0.1)
+        end
+    end
+
+    State.isEquipping = false
+    setState("Equipped: " .. State.currentRodName)
+    return true
 end
 
--- Create invisible platform (NEW!)
-local FishingPlatform = nil
+-- ==================== MULTI-PLATFORM SPOT ROTATION (v8.0) ====================
+
+local FishingPlatforms = {}
+local CurrentSpotIndex = 1
 local CharacterLocked = false
 local LockedPosition = nil
 
+local function getSpotPositions()
+    local basePos = getgenv().AutoFishSettings.SafeSpotPosition
+    local offset = getgenv().AutoFishSettings.SpotOffset
+
+    return {
+        [1] = basePos,
+        [2] = basePos + Vector3.new(offset, 0, 0),
+        [3] = basePos + Vector3.new(offset * 2, 0, 0),
+    }
+end
+
 local function lockCharacter()
     if CharacterLocked then return end
-    
+
     local char = LocalPlayer.Character
     if not char then return end
-    
+
     local humanoidRootPart = char:FindFirstChild("HumanoidRootPart")
     if not humanoidRootPart then return end
-    
+
     CharacterLocked = true
     LockedPosition = humanoidRootPart.CFrame
-    
+
     debug("🔒 Character locked!")
     Library:Notify('🔒 Character locked in place', 2)
-    
-    -- Create lock loop
+
     task.spawn(function()
         while CharacterLocked and getgenv().AutoFishSettings.LockCharacter do
             task.wait(0.1)
-            
+
             local currentChar = LocalPlayer.Character
             if currentChar then
                 local hrp = currentChar:FindFirstChild("HumanoidRootPart")
                 if hrp and LockedPosition then
-                    -- Force position back
                     hrp.CFrame = LockedPosition
                     hrp.Velocity = Vector3.new(0, 0, 0)
                     hrp.RotVelocity = Vector3.new(0, 0, 0)
-                    
-                    -- Also lock humanoid movement
+
                     local humanoid = currentChar:FindFirstChildOfClass("Humanoid")
                     if humanoid then
                         humanoid.WalkSpeed = 0
@@ -334,345 +422,304 @@ end
 
 local function unlockCharacter()
     if not CharacterLocked then return end
-    
+
     CharacterLocked = false
     LockedPosition = nil
-    
+
     local char = LocalPlayer.Character
     if char then
         local humanoid = char:FindFirstChildOfClass("Humanoid")
         if humanoid then
-            humanoid.WalkSpeed = 16  -- Default speed
-            humanoid.JumpPower = 50  -- Default jump
+            humanoid.WalkSpeed = 16
+            humanoid.JumpPower = 50
         end
     end
-    
+
     debug("🔓 Character unlocked!")
     Library:Notify('🔓 Character unlocked', 2)
 end
 
-local function createPlatform()
-    if FishingPlatform then
-        -- Platform already exists
-        return FishingPlatform
+local function createAllPlatforms()
+    for i, plat in pairs(FishingPlatforms) do
+        if plat and plat.Parent then
+            plat:Destroy()
+        end
     end
-    
-    debug("Creating fishing platform...")
-    
-    local platform = Instance.new("Part")
-    platform.Name = "FishingPlatform_" .. LocalPlayer.Name
-    platform.Size = getgenv().AutoFishSettings.PlatformSize
-    platform.Position = getgenv().AutoFishSettings.SafeSpotPosition
-    platform.Anchored = true
-    platform.CanCollide = true
-    platform.Transparency = 0.8  -- Semi-transparent (only you see it)
-    platform.Material = Enum.Material.ForceField
-    platform.Color = Color3.fromRGB(0, 170, 255)  -- Blue color
-    platform.TopSurface = Enum.SurfaceType.Smooth
-    platform.BottomSurface = Enum.SurfaceType.Smooth
-    
-    -- Make it only visible to you (client-side)
-    platform.Parent = workspace
-    
-    FishingPlatform = platform
-    
-    debug("✓ Platform created!")
-    Library:Notify('🏝️ Platform created!', 2)
-    
-    return platform
+    FishingPlatforms = {}
+
+    local spots = getSpotPositions()
+    local colors = {
+        [1] = Color3.fromRGB(0, 170, 255),
+        [2] = Color3.fromRGB(0, 255, 127),
+        [3] = Color3.fromRGB(255, 170, 0),
+    }
+
+    for i = 1, 3 do
+        local platform = Instance.new("Part")
+        platform.Name = "FishingPlatform_" .. LocalPlayer.Name .. "_Spot" .. i
+        platform.Size = getgenv().AutoFishSettings.PlatformSize
+        platform.Position = spots[i]
+        platform.Anchored = true
+        platform.CanCollide = true
+        platform.Transparency = 0.8
+        platform.Material = Enum.Material.ForceField
+        platform.Color = colors[i]
+        platform.TopSurface = Enum.SurfaceType.Smooth
+        platform.BottomSurface = Enum.SurfaceType.Smooth
+        platform.Parent = workspace
+
+        FishingPlatforms[i] = platform
+        debug("✓ Platform " .. i .. " created at:", tostring(spots[i]))
+    end
+
+    debug("✓ All 3 platforms created!")
+    Library:Notify('🏝️ 3 Platforms created!', 2)
 end
 
-local function removePlatform()
-    if FishingPlatform then
-        debug("Removing platform...")
-        FishingPlatform:Destroy()
-        FishingPlatform = nil
-        debug("✓ Platform removed")
+local function removeAllPlatforms()
+    for i, plat in pairs(FishingPlatforms) do
+        if plat and plat.Parent then
+            plat:Destroy()
+            debug("✓ Platform " .. i .. " removed")
+        end
     end
+    FishingPlatforms = {}
+    debug("✓ All platforms removed")
 end
 
--- Teleport to safe spot (NEW!)
-local function teleportToSafeSpot()
-    debug("=== TELEPORTING TO SAFE SPOT ===")
-    setState("🌊 Teleporting...")
-    
+local function teleportToSpot(spotIndex)
+    debug("=== TELEPORTING TO SPOT " .. spotIndex .. " ===")
+    setState("🌊 Moving to Spot " .. spotIndex)
+
     local char = LocalPlayer.Character
     if not char then
         warn("❌ Character not found!")
         return false
     end
-    
+
     local humanoidRootPart = char:FindFirstChild("HumanoidRootPart")
     if not humanoidRootPart then
         warn("❌ HumanoidRootPart not found!")
         return false
     end
-    
-    -- Create platform first if enabled
-    if getgenv().AutoFishSettings.CreatePlatform then
-        createPlatform()
-        task.wait(0.5)
+
+    -- Unlock dulu sebelum teleport
+    if CharacterLocked then
+        CharacterLocked = false
+        LockedPosition = nil
+
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid.WalkSpeed = 16
+            humanoid.JumpPower = 50
+        end
+
+        task.wait(0.2)
     end
-    
-    -- Teleport
-    local targetPos = getgenv().AutoFishSettings.SafeSpotPosition
-    humanoidRootPart.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0))  -- +3 studs above platform
-    
-    debug("✓ Teleported to:", targetPos)
-    
-    -- Lock character if enabled
+
+    -- Create platforms kalau belum ada
+    if getgenv().AutoFishSettings.CreatePlatform then
+        if #FishingPlatforms == 0 or not FishingPlatforms[1] or not FishingPlatforms[1].Parent then
+            createAllPlatforms()
+            task.wait(0.5)
+        end
+    end
+
+    -- Teleport ke spot yang dituju
+    local spots = getSpotPositions()
+    local targetPos = spots[spotIndex]
+    humanoidRootPart.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0))
+
+    CurrentSpotIndex = spotIndex
+    debug("✓ Teleported to Spot " .. spotIndex .. ":", tostring(targetPos))
+
+    -- Re-lock character di posisi baru
     if getgenv().AutoFishSettings.LockCharacter then
-        task.wait(0.5)  -- Wait for character to settle
+        task.wait(0.5)
         lockCharacter()
     end
-    
-    setState("✓ At safe spot")
-    Library:Notify('🌊 Teleported & locked!', 3)
-    
+
+    setState("✓ At Spot " .. spotIndex)
+    Library:Notify('🌊 Spot ' .. spotIndex .. '/3 | Rotation active', 2)
+
     task.wait(1)
     setState("Ready")
-    
+
     return true
 end
 
--- Random pause
-local function randomPause()
-    if not getgenv().AutoFishSettings.RandomPause then return end
-    
-    if math.random(1, 100) <= getgenv().AutoFishSettings.PauseChance then
+-- Backward compatible wrapper
+local function teleportToSafeSpot()
+    return teleportToSpot(CurrentSpotIndex)
+end
+
+-- SPOT ROTATION — dipanggil setelah catch berhasil
+local function checkSpotRotation()
+    if not getgenv().AutoFishSettings.SpotRotationEnabled then return end
+    if not getgenv().AutoFishSettings.SafeSpotEnabled then return end
+
+    Stats.spotCastsAtCurrentSpot = Stats.spotCastsAtCurrentSpot + 1
+
+    debug("Spot " .. CurrentSpotIndex .. " catches: " .. Stats.spotCastsAtCurrentSpot .. "/" .. getgenv().AutoFishSettings.SpotRotationInterval)
+
+    if Stats.spotCastsAtCurrentSpot >= getgenv().AutoFishSettings.SpotRotationInterval then
+        Stats.spotCastsAtCurrentSpot = 0
+        Stats.spotRotations = Stats.spotRotations + 1
+
+        local nextSpot = (CurrentSpotIndex % 3) + 1
+
+        debug("🔄 ROTATING: Spot " .. CurrentSpotIndex .. " → Spot " .. nextSpot)
+        Library:Notify('🔄 Rotating to Spot ' .. nextSpot .. '...', 2)
+
+        -- Pause fishing sementara
         State.isPaused = true
-        Stats.pauses = Stats.pauses + 1
-        
-        local pauseTime = randomDelay(
-            getgenv().AutoFishSettings.PauseDelayMin,
-            getgenv().AutoFishSettings.PauseDelayMax
-        )
-        
-        setState("💤 Paused (" .. string.format("%.1f", pauseTime) .. "s)")
-        task.wait(pauseTime)
+
+        -- Unequip rod sebelum teleport
+        unequipRod()
+        task.wait(0.3)
+
+        -- Teleport ke spot baru
+        teleportToSpot(nextSpot)
+        task.wait(1)
+
+        -- Re-equip rod + re-setup minigame di spot baru
+        equipRod()
+        task.wait(0.5)
+        setupMinigame()
+        task.wait(0.5)
+
+        -- Resume fishing
         State.isPaused = false
+        State.isCasting = false
+        State.inMinigame = false
+        State.isEquipping = false
         setState("Ready")
+
+        debug("✓ Rotation complete! Now at Spot " .. nextSpot)
     end
 end
 
--- Find any fishing rod (NEW - AUTO DETECT!)
-local function findAnyRod()
-    -- Check equipped
-    local char = LocalPlayer.Character
-    if char then
-        for _, tool in pairs(char:GetChildren()) do
-            if tool:IsA("Tool") and tool:FindFirstChild("Cast") then
-                return tool
-            end
-        end
-    end
-    
-    -- Check backpack
-    for _, tool in pairs(LocalPlayer.Backpack:GetChildren()) do
-        if tool:IsA("Tool") and tool:FindFirstChild("Cast") then
-            return tool
-        end
-    end
-    
-    return nil
-end
+-- ==================== SAFE MODE ====================
 
--- Get specific rod by name
-local function findRodByName(name)
-    -- Check equipped
-    local char = LocalPlayer.Character
-    if char then
-        local tool = char:FindFirstChild(name)
-        if tool and tool:IsA("Tool") and tool:FindFirstChild("Cast") then
-            return tool
-        end
-    end
-    
-    -- Check backpack
-    local tool = LocalPlayer.Backpack:FindFirstChild(name)
-    if tool and tool:IsA("Tool") and tool:FindFirstChild("Cast") then
-        return tool
-    end
-    
-    return nil
-end
+local function emergencyReset()
+    debug("⚠️ EMERGENCY RESET ⚠️")
+    Library:Notify('⚠️ Stuck detected! Resetting...', 3)
 
--- Get rod (IMPROVED - Auto detect or specific)
-local function getRod()
-    if getgenv().AutoFishSettings.UseAnyRod then
-        return findAnyRod()
-    else
-        if getgenv().AutoFishSettings.SpecificRodName ~= "" then
-            return findRodByName(getgenv().AutoFishSettings.SpecificRodName)
-        else
-            return findAnyRod()
-        end
-    end
-end
-
--- Check if rod is equipped
-local function isRodEquipped()
-    local char = LocalPlayer.Character
-    if not char then return false end
-    
-    for _, tool in pairs(char:GetChildren()) do
-        if tool:IsA("Tool") and tool:FindFirstChild("Cast") then
-            State.currentRodName = tool.Name
-            return true
-        end
-    end
-    
-    State.currentRodName = "None"
-    return false
-end
-
--- Unequip rod
-local function unequipRod()
-    if State.isEquipping then return false end
-    
-    setState("Unequipping rod")
-    
-    local char = LocalPlayer.Character
-    if not char then return false end
-    
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    if not humanoid then return false end
-    
-    pcall(function()
-        humanoid:UnequipTools()
-    end)
-    
-    task.wait(0.15)
-    State.rodEquipped = false
-    State.currentRodName = "None"
-    setState("Unequipped")
-    return true
-end
-
--- Equip rod (FIXED - No more spam!)
-local function equipRod()
-    if State.isEquipping then
-        debug("Already equipping")
-        return false
-    end
-    
-    State.isEquipping = true
-    setState("Equipping rod")
-    
-    local char = LocalPlayer.Character
-    if not char then
-        State.isEquipping = false
-        return false
-    end
-    
-    -- Check if already equipped
-    if isRodEquipped() then
-        State.rodEquipped = true
-        State.isEquipping = false
-        
-        -- Fire ToolReady
-        local rod = getRod()
-        if rod then
-            local toolReady = rod:FindFirstChild("ToolReady")
-            if toolReady then
-                pcall(function()
-                    toolReady:FireServer(tick())
-                end)
-            end
-        end
-        
-        setState("Rod ready")
-        return true
-    end
-    
-    -- Find rod
-    local rodTool = getRod()
-    
-    if not rodTool then
-        warn("❌ No fishing rod found!")
-        State.isEquipping = false
-        setState("No rod found")
-        return false
-    end
-    
-    -- Equip
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    if not humanoid then
-        State.isEquipping = false
-        return false
-    end
-    
-    humanoid:EquipTool(rodTool)
-    task.wait(0.3)
-    
-    -- Verify
-    if not isRodEquipped() then
-        warn("❌ Equip failed")
-        State.isEquipping = false
-        setState("Equip failed")
-        return false
-    end
-    
-    State.rodEquipped = true
-    
-    -- Fire ToolReady
-    local equippedRod = getRod()
-    if equippedRod then
-        local toolReady = equippedRod:FindFirstChild("ToolReady")
-        if toolReady then
-            pcall(function()
-                toolReady:FireServer(tick())
-            end)
-            task.wait(0.1)
-        end
-    end
-    
+    State.isCasting = false
+    State.inMinigame = false
     State.isEquipping = false
-    setState("Equipped: " .. State.currentRodName)
-    return true
+    State.isPaused = false
+
+    pcall(function()
+        local char = LocalPlayer.Character
+        if char then
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                humanoid:UnequipTools()
+            end
+        end
+    end)
+
+    task.wait(1)
+
+    State.rodEquipped = false
+    equipRod()
+
+    Stats.stuckResets = Stats.stuckResets + 1
+    Stats.consecutiveFails = 0
+
+    setState("Reset complete")
+    debug("✓ Reset complete!")
 end
 
--- Can cast check
+local function startSafeMode()
+    task.spawn(function()
+        while true do
+            task.wait(5)
+
+            if not getgenv().AutoFishSettings.SafeMode then
+                continue
+            end
+
+            if not getgenv().AutoFishSettings.Enabled then
+                continue
+            end
+
+            local timeSinceStateChange = tick() - Stats.lastStateChange
+            if timeSinceStateChange > getgenv().AutoFishSettings.StuckTimeout then
+                warn("⚠️ STUCK DETECTED: No state change for " .. math.floor(timeSinceStateChange) .. "s")
+
+                if getgenv().AutoFishSettings.AutoRestart then
+                    emergencyReset()
+                else
+                    Library:Notify('⚠️ Stuck detected! Enable Auto Restart', 5)
+                end
+            end
+
+            if Stats.consecutiveFails >= getgenv().AutoFishSettings.MaxConsecutiveFails then
+                warn("⚠️ TOO MANY FAILS: " .. Stats.consecutiveFails .. " consecutive")
+
+                if getgenv().AutoFishSettings.AutoRestart then
+                    emergencyReset()
+                else
+                    Library:Notify('⚠️ Too many fails! Enable Auto Restart', 5)
+                end
+            end
+
+            if getgenv().AutoFishSettings.Enabled then
+                if not State.inMinigame and not State.isEquipping then
+                    if not isRodEquipped() then
+                        warn("⚠️ ROD MISSING!")
+                        State.rodEquipped = false
+                        equipRod()
+                    end
+                end
+            end
+        end
+    end)
+end
+
+-- ==================== CASTING ====================
+
 local function canCast()
     if State.isPaused then return false end
     if State.isCasting then return false end
     if State.inMinigame then return false end
     if State.isEquipping then return false end
-    
+
     local timeSinceCast = tick() - State.lastCastTime
     if timeSinceCast < 1.5 then return false end
-    
+
     local char = LocalPlayer.Character
     if not char then return false end
-    
+
     local humanoid = char:FindFirstChild("Humanoid")
     if not humanoid then return false end
-    
+
     if humanoid.Health <= 0 then return false end
     if humanoid.MoveDirection.Magnitude > 0.01 then return false end
     if humanoid:GetState() == Enum.HumanoidStateType.Swimming then return false end
-    
+
     return true
 end
 
--- Cast
 local function castRod()
     debug("=== CAST ATTEMPT ===")
     debug("States: casting=" .. tostring(State.isCasting) .. " minigame=" .. tostring(State.inMinigame) .. " equipping=" .. tostring(State.isEquipping))
-    
+
     setState("Preparing cast")
-    
+
     if not canCast() then
         debug("❌ Can't cast")
         return false
     end
-    
+
     if not State.rodEquipped or not isRodEquipped() then
         debug("❌ Rod not equipped")
         setState("Rod not equipped")
         return false
     end
-    
+
     local rod = getRod()
     if not rod then
         State.rodEquipped = false
@@ -680,63 +727,60 @@ local function castRod()
         setState("Rod missing")
         return false
     end
-    
+
     debug("→ Using rod:", rod.Name)
-    
+
     local castRemote = rod:FindFirstChild("Cast")
     local toolReady = rod:FindFirstChild("ToolReady")
-    
+
     if not castRemote then
         debug("❌ No Cast remote")
         return false
     end
-    
+
     State.isCasting = true
     State.lastCastTime = tick()
     setState("🎣 Casting")
     debug("→ Casting...")
-    
-    -- Fire ToolReady
+
     if toolReady then
         pcall(function()
             toolReady:FireServer(tick())
         end)
         task.wait(0.25)
     end
-    
-    -- Hold simulation
+
     local VirtualInputManager = game:GetService("VirtualInputManager")
     local UserInputService = game:GetService("UserInputService")
     local mousePos = UserInputService:GetMouseLocation()
-    
+
     local success = pcall(function()
         VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, true, game, 0)
-        
+
         local holdTime = randomDelay(
             getgenv().AutoFishSettings.HoldTimeMin,
             getgenv().AutoFishSettings.HoldTimeMax
         )
         task.wait(holdTime)
-        
+
         VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, false, game, 0)
     end)
-    
+
     if not success then
         State.isCasting = false
         debug("❌ Hold failed")
         setState("Cast failed")
         return false
     end
-    
+
     task.wait(0.5)
-    
-    -- Verify
+
     debug("→ Checking for bait...")
     local baitExists = false
     pcall(function()
         baitExists = workspace.Temp:FindFirstChild("FishingBait") ~= nil
     end)
-    
+
     if baitExists then
         Stats.casts = Stats.casts + 1
         debug("✅ Bait found! Cast #" .. Stats.casts)
@@ -750,7 +794,8 @@ local function castRod()
     end
 end
 
--- Wait for UI
+-- ==================== MINIGAME ====================
+
 local function waitForFishingUI()
     local timeout = 0
     while timeout < 50 do
@@ -764,20 +809,19 @@ local function waitForFishingUI()
     return nil
 end
 
--- Simulate clicks
 local function simulateMinigameInteraction(fishingUI)
     pcall(function()
         local frame = fishingUI:FindFirstChild("FishingFrame")
         if not frame then
             frame = fishingUI:FindFirstChildWhichIsA("Frame", true)
         end
-        
+
         if frame then
             local clicks = math.random(3, 5)
-            
+
             for i = 1, clicks do
                 task.wait(randomDelay(0.2, 0.5))
-                
+
                 for _, button in pairs(frame:GetDescendants()) do
                     if button:IsA("TextButton") or button:IsA("ImageButton") then
                         pcall(function()
@@ -795,92 +839,78 @@ local function simulateMinigameInteraction(fishingUI)
     end)
 end
 
--- Setup minigame (FIXED STATE TRACKING!)
 local MinigameConnection = nil
 
-local function setupMinigame()
+function setupMinigame()
     setState("Setting up minigame")
-    
-    -- Disconnect old connection if exists
+
     if MinigameConnection then
         MinigameConnection:Disconnect()
         MinigameConnection = nil
         debug("Disconnected old minigame listener")
     end
-    
+
     local attempts = 0
     while attempts < 10 do
         local rod = getRod()
         if rod then
             local startMinigame = rod:FindFirstChild("StartMinigame")
             if startMinigame then
-                
-                -- Connect minigame handler
+
                 MinigameConnection = startMinigame.OnClientEvent:Connect(function(baitInstance, fishData, spotLuck)
-                    -- Update state immediately
                     State.inMinigame = true
                     State.isCasting = false
                     setState("🐟 Minigame: " .. fishData.FishName)
-                    
+
                     debug("Fish hooked:", fishData.FishName, fishData.Weight .. "kg")
-                    
+
                     if not getgenv().AutoFishSettings.Enabled then 
                         debug("Auto-fish disabled")
                         return 
                     end
-                    
+
                     if not getgenv().AutoFishSettings.AutoComplete then 
                         debug("Auto-complete disabled")
                         return 
                     end
-                    
-                    -- REMOVED: Random fail feature (caused stuck bug)
-                    
+
                     task.spawn(function()
-                        -- Get main delay setting
                         local mainDelay = randomDelay(
                             getgenv().AutoFishSettings.MinigameDelayMin,
                             getgenv().AutoFishSettings.MinigameDelayMax
                         )
-                        
-                        -- If delay > 2s, do UI interaction
-                        -- If delay <= 2s, skip UI interaction (instant mode!)
+
                         if mainDelay > 2 then
                             setState("⏳ Waiting for UI...")
                             local fishingUI = waitForFishingUI()
-                            
+
                             if fishingUI then
                                 debug("UI detected")
                                 local uiWait = randomDelay(0.3, 0.6)
                                 task.wait(uiWait)
-                                
+
                                 setState("🖱️ Clicks")
                                 simulateMinigameInteraction(fishingUI)
                                 task.wait(randomDelay(0.2, 0.4))
                             end
                         else
-                            -- INSTANT MODE - Skip UI interaction!
                             debug("Instant mode - skipping UI interaction")
                         end
-                        
-                        -- MAIN DELAY (This is the actual minigame time!)
+
                         if mainDelay > 0.5 then
                             setState("⏳ " .. string.format("%.1f", mainDelay) .. "s")
                             debug("Main delay:", mainDelay .. "s")
                             task.wait(mainDelay)
                         else
-                            -- Ultra instant mode
                             debug("Ultra instant mode - minimal delay")
                             task.wait(0.1)
                         end
-                        
-                        -- CLAIM IMMEDIATELY (no extra delays!)
+
                         setState("📦 Claiming")
                         debug("Claiming now")
-                        
+
                         local claimSuccess = false
-                        
-                        -- Fire reward event
+
                         pcall(function()
                             local gameEvents = ReplicatedStorage:FindFirstChild("GameRemoteEvents")
                             if gameEvents then
@@ -888,12 +918,11 @@ local function setupMinigame()
                                 if rewardEvent then
                                     debug("→ CreateFishRewardInfoEvent")
                                     rewardEvent:FireServer(fishData)
-                                    task.wait(0.1)  -- Minimal wait
+                                    task.wait(0.1)
                                 end
                             end
                         end)
-                        
-                        -- Fire catch
+
                         pcall(function()
                             local currentRod = getRod()
                             if currentRod then
@@ -901,13 +930,12 @@ local function setupMinigame()
                                 if catchRemote then
                                     debug("→ Catch")
                                     catchRemote:FireServer(true)
-                                    
+
                                     Stats.fish = Stats.fish + 1
                                     claimSuccess = true
                                     setState("✅ #" .. Stats.fish)
                                     debug("Success!")
-                                    
-                                    -- Unequip cycle (fast!)
+
                                     if getgenv().AutoFishSettings.UnequipAfterCatch then
                                         task.wait(getgenv().AutoFishSettings.UnequipDelay)
                                         unequipRod()
@@ -920,54 +948,55 @@ local function setupMinigame()
                                 debug("ERROR: Rod not found!")
                             end
                         end)
-                        
+
                         if not claimSuccess then
                             debug("Claim failed!")
                             Stats.failed = Stats.failed + 1
-                            Stats.consecutiveFails = Stats.consecutiveFails + 1  -- Track fails
+                            Stats.consecutiveFails = Stats.consecutiveFails + 1
                         else
-                            Stats.consecutiveFails = 0  -- Reset on success
+                            Stats.consecutiveFails = 0
+
+                            -- CHECK SPOT ROTATION setelah catch berhasil
+                            checkSpotRotation()
                         end
-                        
-                        -- CRITICAL: Full state reset before marking ready
+
                         task.wait(0.5)
-                        
-                        -- Force reset ALL states
+
                         State.inMinigame = false
                         State.isCasting = false
                         State.isEquipping = false
                         State.isPaused = false
-                        
+
                         setState("Ready")
                         debug("✅ All states reset, ready for next cast")
-                        
+
                         randomPause()
                     end)
                 end)
-                
+
                 setState("✅ Minigame ready")
                 return true
             end
         end
-        
+
         task.wait(1)
         attempts = attempts + 1
     end
-    
+
     return false
 end
 
--- Main loop
+-- ==================== MAIN LOOP ====================
+
 local function startAutoFish()
     task.spawn(function()
         while true do
             task.wait(0.5)
-            
+
             if not getgenv().AutoFishSettings.Enabled then
                 continue
             end
-            
-            -- Ensure rod equipped
+
             if not State.rodEquipped or not isRodEquipped() then
                 if not State.isEquipping and not State.inMinigame then
                     setState("Need rod")
@@ -976,13 +1005,13 @@ local function startAutoFish()
                 task.wait(1)
                 continue
             end
-            
+
             if State.isCasting or State.inMinigame or State.isPaused or State.isEquipping then
                 continue
             end
-            
+
             local success = castRod()
-            
+
             if success then
                 local cooldown = randomDelay(
                     getgenv().AutoFishSettings.CastDelayMin,
@@ -996,42 +1025,41 @@ local function startAutoFish()
     end)
 end
 
--- Monitor rod changes and re-setup (NEW!)
+-- Monitor rod changes
 local LastRodName = nil
 
 local function monitorRodChanges()
     task.spawn(function()
         while true do
-            task.wait(2)  -- Check every 2 seconds
-            
+            task.wait(2)
+
             if not getgenv().AutoFishSettings.Enabled then
                 continue
             end
-            
+
             local rod = getRod()
             if rod then
                 local currentRodName = rod.Name
-                
-                -- Rod changed!
+
                 if LastRodName and LastRodName ~= currentRodName then
                     warn("🔄 ROD CHANGED: " .. LastRodName .. " → " .. currentRodName)
                     Library:Notify('🔄 Rod changed! Re-setting up...', 3)
-                    
-                    -- Re-setup minigame for new rod
+
                     task.wait(0.5)
                     setupMinigame()
-                    
+
                     debug("✅ New rod ready: " .. currentRodName)
                     Library:Notify('✅ ' .. currentRodName .. ' ready!', 2)
                 end
-                
+
                 LastRodName = currentRodName
             end
         end
     end)
 end
 
--- ==================== PRESET CONFIGS ====================
+-- ==================== PRESETS ====================
+
 local Presets = {
     Legit = {
         name = "🟢 LEGIT (Safest)",
@@ -1041,7 +1069,7 @@ local Presets = {
         CastDelayMax = 5,
         HoldTimeMin = 0.85,
         HoldTimeMax = 1.15,
-        MinigameDelayMin = 5,  -- Safe
+        MinigameDelayMin = 5,
         MinigameDelayMax = 8,
         UnequipAfterCatch = true,
         UnequipDelay = 0.3,
@@ -1055,11 +1083,11 @@ local Presets = {
         name = "🟡 SEMI-LEGIT (Balanced)",
         CastPowerMin = 0.88,
         CastPowerMax = 0.98,
-        CastDelayMin = 0.1,  -- Fast!
+        CastDelayMin = 0.1,
         CastDelayMax = 2,
-        HoldTimeMin = 0.10,  -- Fast hold
+        HoldTimeMin = 0.10,
         HoldTimeMax = 1.10,
-        MinigameDelayMin = 1,  -- Fast
+        MinigameDelayMin = 1,
         MinigameDelayMax = 3,
         UnequipAfterCatch = true,
         UnequipDelay = 0.2,
@@ -1073,12 +1101,12 @@ local Presets = {
         name = "🔴 BLATANT (Fastest)",
         CastPowerMin = 0.95,
         CastPowerMax = 0.99,
-        CastDelayMin = 0.1,  -- INSTANT! 0.1s
-        CastDelayMax = 0.5,  -- Max 0.5s
-        HoldTimeMin = 0.1,  -- ULTRA FAST! 0.1s
-        HoldTimeMax = 0.2,  -- Max 0.2s
-        MinigameDelayMin = 0.1,  -- ULTRA INSTANT! 0.1s
-        MinigameDelayMax = 0.5,    -- Max 0.5s
+        CastDelayMin = 0.1,
+        CastDelayMax = 0.5,
+        HoldTimeMin = 0.1,
+        HoldTimeMax = 0.2,
+        MinigameDelayMin = 0.1,
+        MinigameDelayMax = 0.5,
         UnequipAfterCatch = true,
         UnequipDelay = 0.1,
         ReequipDelay = 0.2,
@@ -1095,7 +1123,7 @@ local function applyPreset(presetData)
             getgenv().AutoFishSettings[key] = value
         end
     end
-    
+
     if Options then
         for key, value in pairs(presetData) do
             if key ~= "name" and Options[key] then
@@ -1103,13 +1131,14 @@ local function applyPreset(presetData)
             end
         end
     end
-    
+
     Library:Notify('Applied: ' .. presetData.name, 3)
 end
 
 -- ==================== UI ====================
+
 local Window = Library:CreateWindow({
-    Title = '🎣 Auto Fishing v7.1 FINAL',
+    Title = '🎣 Auto Fishing v8.0 | Spot Rotation',
     Center = true,
     AutoShow = true,
     TabPadding = 8,
@@ -1122,7 +1151,7 @@ local Tabs = {
     ['UI Settings'] = Window:AddTab('UI Settings'),
 }
 
--- Controls
+-- ========== Controls ==========
 local ControlGroup = Tabs.Main:AddLeftGroupbox('Controls')
 
 ControlGroup:AddToggle('AutoFish', {
@@ -1130,35 +1159,31 @@ ControlGroup:AddToggle('AutoFish', {
     Default = false,
     Callback = function(Value)
         getgenv().AutoFishSettings.Enabled = Value
-        
+
         if Value then
             Library:Notify('Starting...', 2)
-            
+
             task.spawn(function()
-                -- Wait a moment
                 task.wait(0.5)
-                
-                -- Auto TP to safe spot if enabled
+
                 if getgenv().AutoFishSettings.SafeSpotEnabled then
                     debug("TP to safe spot...")
-                    teleportToSafeSpot()
-                    task.wait(1.5)  -- Longer wait after TP
+                    teleportToSpot(CurrentSpotIndex)
+                    task.wait(1.5)
                 end
-                
-                -- Ensure rod is equipped
+
                 debug("Checking rod...")
                 if not isRodEquipped() then
                     debug("Equipping rod...")
                     local equipSuccess = equipRod()
                     if equipSuccess then
                         Library:Notify('✅ Rod equipped!', 2)
-                        task.wait(1)  -- Wait for rod to settle
-                        
-                        -- Re-setup minigame for current rod
+                        task.wait(1)
+
                         debug("Re-setting up minigame...")
                         setupMinigame()
                         task.wait(0.5)
-                        
+
                         Library:Notify('✅ Ready to fish!', 2)
                     else
                         Library:Notify('❌ Failed to equip rod!', 3)
@@ -1166,24 +1191,22 @@ ControlGroup:AddToggle('AutoFish', {
                     end
                 else
                     Library:Notify('✅ Rod already equipped', 2)
-                    -- Still re-setup minigame
                     setupMinigame()
                     task.wait(0.5)
                 end
-                
-                -- Force state reset to ensure clean start
+
                 State.isCasting = false
                 State.inMinigame = false
                 State.isEquipping = false
                 State.isPaused = false
+                Stats.spotCastsAtCurrentSpot = 0
                 setState("Ready to cast")
-                
+
                 debug("✅ All setup complete, starting fishing...")
             end)
         else
             Library:Notify('Stopped', 2)
-            
-            -- Unlock character when stopping
+
             if CharacterLocked then
                 unlockCharacter()
             end
@@ -1237,13 +1260,11 @@ ControlGroup:AddButton({
 ControlGroup:AddButton({
     Text = '⚡ Force Cast Now',
     Func = function()
-        -- Force reset states
         State.isCasting = false
         State.inMinigame = false
         State.isEquipping = false
         State.isPaused = false
-        
-        -- Try to cast
+
         castRod()
         Library:Notify('⚡ Forced cast attempt', 2)
     end,
@@ -1285,56 +1306,56 @@ ControlGroup:AddButton({
     Tooltip = 'Manually sell all fish'
 })
 
-ControlGroup:AddDivider()
+-- ========== Teleport & Spot Rotation ==========
+local TeleportGroup = Tabs.Main:AddLeftGroupbox('🌊 Teleport & Spot Rotation')
 
-ControlGroup:AddToggle('SafeSpotEnabled', {
+TeleportGroup:AddToggle('SafeSpotEnabled', {
     Text = '🌊 Use Safe Fishing Spot',
     Default = false,
     Tooltip = 'Auto TP to safe fishing location',
     Callback = function(Value)
         getgenv().AutoFishSettings.SafeSpotEnabled = Value
         if Value then
-            Library:Notify('Safe spot enabled! Click "TP Now"', 3)
+            Library:Notify('Safe spot enabled!', 3)
         else
-            -- Remove platform if disabled
-            if not Value and FishingPlatform then
-                removePlatform()
+            if #FishingPlatforms > 0 then
+                removeAllPlatforms()
             end
         end
     end
 })
 
-ControlGroup:AddToggle('CreatePlatform', {
-    Text = '🏝️ Create Platform',
+TeleportGroup:AddToggle('CreatePlatform', {
+    Text = '🏝️ Create Platforms',
     Default = true,
-    Tooltip = 'Create invisible platform at safe spot',
+    Tooltip = 'Create 3 platforms at fishing spots',
     Callback = function(Value)
         getgenv().AutoFishSettings.CreatePlatform = Value
     end
 })
 
-ControlGroup:AddToggle('LockCharacter', {
+TeleportGroup:AddToggle('LockCharacter', {
     Text = '🔒 Lock Character',
     Default = true,
-    Tooltip = 'Force lock character in place (cant move)',
+    Tooltip = 'Force lock character in place',
     Callback = function(Value)
         getgenv().AutoFishSettings.LockCharacter = Value
-        
+
         if not Value and CharacterLocked then
             unlockCharacter()
         end
     end
 })
 
-ControlGroup:AddButton({
-    Text = '🌊 TP to Safe Spot Now',
+TeleportGroup:AddButton({
+    Text = '🌊 TP to Current Spot',
     Func = function()
-        teleportToSafeSpot()
+        teleportToSpot(CurrentSpotIndex)
     end,
-    Tooltip = 'Teleport to: ' .. tostring(getgenv().AutoFishSettings.SafeSpotPosition)
+    Tooltip = 'Teleport to current active spot'
 })
 
-ControlGroup:AddButton({
+TeleportGroup:AddButton({
     Text = '🔓 Unlock Character',
     Func = function()
         unlockCharacter()
@@ -1342,16 +1363,95 @@ ControlGroup:AddButton({
     Tooltip = 'Manually unlock character movement'
 })
 
-ControlGroup:AddButton({
-    Text = '🗑️ Remove Platform',
-    Func = function()
-        removePlatform()
-        Library:Notify('Platform removed', 2)
-    end,
-    Tooltip = 'Remove fishing platform'
+TeleportGroup:AddDivider()
+TeleportGroup:AddLabel('🔄 Spot Rotation (Anti Luck Decay)')
+
+TeleportGroup:AddToggle('SpotRotationEnabled', {
+    Text = '🔄 Enable Spot Rotation',
+    Default = true,
+    Tooltip = 'Rotate between 3 spots to maintain luck',
+    Callback = function(Value)
+        getgenv().AutoFishSettings.SpotRotationEnabled = Value
+        if Value then
+            Library:Notify('🔄 Spot rotation ON! (' .. getgenv().AutoFishSettings.SpotRotationInterval .. ' catches/spot)', 3)
+        end
+    end
 })
 
--- Presets
+TeleportGroup:AddSlider('SpotRotationInterval', {
+    Text = 'Catches per Spot',
+    Default = 5,
+    Min = 3,
+    Max = 10,
+    Rounding = 0,
+    Compact = true,
+    Suffix = ' catches',
+    Tooltip = 'Pindah spot setiap X kali catch',
+    Callback = function(Value)
+        getgenv().AutoFishSettings.SpotRotationInterval = Value
+    end
+})
+
+TeleportGroup:AddSlider('SpotOffset', {
+    Text = 'Spot Distance',
+    Default = 30,
+    Min = 10,
+    Max = 100,
+    Rounding = 0,
+    Compact = true,
+    Suffix = ' studs',
+    Tooltip = 'Jarak antar spot (ke kanan)',
+    Callback = function(Value)
+        getgenv().AutoFishSettings.SpotOffset = Value
+        if #FishingPlatforms > 0 then
+            createAllPlatforms()
+        end
+    end
+})
+
+TeleportGroup:AddButton({
+    Text = '🏝️ Create 3 Platforms',
+    Func = function()
+        createAllPlatforms()
+    end,
+    Tooltip = 'Create/recreate all 3 platforms'
+})
+
+TeleportGroup:AddButton({
+    Text = '⏭️ Force Next Spot',
+    Func = function()
+        local nextSpot = (CurrentSpotIndex % 3) + 1
+        Stats.spotCastsAtCurrentSpot = 0
+
+        State.isPaused = true
+        unequipRod()
+        task.wait(0.3)
+        teleportToSpot(nextSpot)
+        task.wait(1)
+        equipRod()
+        task.wait(0.5)
+        setupMinigame()
+        task.wait(0.5)
+        State.isPaused = false
+        State.isCasting = false
+        State.inMinigame = false
+        State.isEquipping = false
+        setState("Ready")
+
+        Library:Notify('⏭️ Forced to Spot ' .. nextSpot, 2)
+    end,
+    Tooltip = 'Manually skip to next spot'
+})
+
+TeleportGroup:AddButton({
+    Text = '🗑️ Remove All Platforms',
+    Func = function()
+        removeAllPlatforms()
+        Library:Notify('All platforms removed', 2)
+    end,
+})
+
+-- ========== Presets ==========
 local PresetGroup = Tabs.Main:AddRightGroupbox('⚙️ Presets')
 
 PresetGroup:AddButton({
@@ -1380,8 +1480,8 @@ PresetGroup:AddButton({
 
 PresetGroup:AddLabel('Current: Semi-Legit')
 
--- Cast Settings
-local CastGroup = Tabs.Main:AddLeftGroupbox('Cast')
+-- ========== Cast Settings ==========
+local CastGroup = Tabs.Main:AddRightGroupbox('Cast')
 
 CastGroup:AddSlider('CastPowerMin', {
     Text = 'Min Power',
@@ -1404,7 +1504,7 @@ CastGroup:AddSlider('CastPowerMax', {
 CastGroup:AddSlider('CastDelayMin', {
     Text = 'Min Delay',
     Default = 0.1,
-    Min = 0.1,  -- Ultra fast! 0.1s
+    Min = 0.1,
     Max = 10,
     Rounding = 1,
     Compact = true,
@@ -1414,7 +1514,7 @@ CastGroup:AddSlider('CastDelayMin', {
 CastGroup:AddSlider('CastDelayMax', {
     Text = 'Max Delay',
     Default = 4.0,
-    Min = 0.1,  -- Can also be 0.1s
+    Min = 0.1,
     Max = 10,
     Rounding = 1,
     Compact = true,
@@ -1424,7 +1524,7 @@ CastGroup:AddSlider('CastDelayMax', {
 CastGroup:AddSlider('HoldTimeMin', {
     Text = 'Min Hold',
     Default = 0.10,
-    Min = 0.1,  -- Ultra fast! 0.1s
+    Min = 0.1,
     Max = 2.0,
     Rounding = 2,
     Compact = true,
@@ -1434,14 +1534,14 @@ CastGroup:AddSlider('HoldTimeMin', {
 CastGroup:AddSlider('HoldTimeMax', {
     Text = 'Max Hold',
     Default = 1.10,
-    Min = 0.1,  -- Can also be 0.1s
+    Min = 0.1,
     Max = 2.0,
     Rounding = 2,
     Compact = true,
     Suffix = 's',
 })
 
--- Minigame
+-- ========== Minigame ==========
 local MinigameGroup = Tabs.Main:AddRightGroupbox('Minigame')
 
 MinigameGroup:AddToggle('AutoComplete', {
@@ -1452,7 +1552,7 @@ MinigameGroup:AddToggle('AutoComplete', {
 MinigameGroup:AddSlider('MinigameDelayMin', {
     Text = 'Min Delay',
     Default = 3.0,
-    Min = 0.1,  -- Bisa 0.1 detik! ULTRA INSTANT!
+    Min = 0.1,
     Max = 15,
     Rounding = 1,
     Compact = true,
@@ -1462,16 +1562,14 @@ MinigameGroup:AddSlider('MinigameDelayMin', {
 MinigameGroup:AddSlider('MinigameDelayMax', {
     Text = 'Max Delay',
     Default = 6.0,
-    Min = 0.1,  -- Bisa 0.1 detik!
+    Min = 0.1,
     Max = 15,
     Rounding = 1,
     Compact = true,
     Suffix = 's',
 })
 
--- REMOVED: FailChance slider (caused stuck bug)
-
--- Advanced
+-- ========== Advanced ==========
 local AdvancedGroup = Tabs.Main:AddLeftGroupbox('Advanced')
 
 AdvancedGroup:AddToggle('UnequipAfterCatch', {
@@ -1576,13 +1674,14 @@ for key, _ in pairs(getgenv().AutoFishSettings) do
     end
 end
 
--- Status (FIXED!)
+-- ========== Status ==========
 local StatusGroup = Tabs.Main:AddRightGroupbox('📊 Status')
 
 local StatusLabels = {
     Status = StatusGroup:AddLabel('Status: Idle', true),
     State = StatusGroup:AddLabel('State: Waiting', true),
     Rod = StatusGroup:AddLabel('Rod: None', true),
+    Spot = StatusGroup:AddLabel('Spot: 1/3 (0 catches)', true),
 }
 
 task.spawn(function()
@@ -1593,20 +1692,21 @@ task.spawn(function()
             else
                 StatusLabels.Status:SetText('Status: ⏸️ Stopped')
             end
-            
-            -- FIXED: Show correct state!
+
             StatusLabels.State:SetText('State: ' .. State.currentState)
-            
+
             if isRodEquipped() then
                 StatusLabels.Rod:SetText('Rod: ✅ ' .. State.currentRodName)
             else
                 StatusLabels.Rod:SetText('Rod: ❌ Not Equipped')
             end
+
+            StatusLabels.Spot:SetText('Spot: ' .. CurrentSpotIndex .. '/3 (' .. Stats.spotCastsAtCurrentSpot .. '/' .. getgenv().AutoFishSettings.SpotRotationInterval .. ' catches)')
         end)
     end
 end)
 
--- Stats Tab
+-- ========== Stats Tab ==========
 local StatsGroup = Tabs.Stats:AddLeftGroupbox('📊 Statistics')
 
 local StatsLabels = {
@@ -1616,7 +1716,8 @@ local StatsLabels = {
     Failed = StatsGroup:AddLabel('Failed: 0', true),
     Pauses = StatsGroup:AddLabel('Pauses: 0', true),
     Sells = StatsGroup:AddLabel('Sells: 0', true),
-    Resets = StatsGroup:AddLabel('Resets: 0', true),  -- NEW!
+    Resets = StatsGroup:AddLabel('Resets: 0', true),
+    SpotRotations = StatsGroup:AddLabel('Spot Rotations: 0', true),
     FishPerHour = StatsGroup:AddLabel('Fish/Hour: 0', true),
 }
 
@@ -1630,7 +1731,12 @@ StatsGroup:AddButton({
             failed = 0,
             pauses = 0,
             sells = 0,
-            lastSellTime = 0
+            lastSellTime = 0,
+            consecutiveFails = 0,
+            stuckResets = 0,
+            lastStateChange = tick(),
+            spotCastsAtCurrentSpot = 0,
+            spotRotations = 0,
         }
     end
 })
@@ -1641,20 +1747,21 @@ task.spawn(function()
             local runtime = tick() - Stats.startTime
             local hours = runtime / 3600
             local fishPerHour = hours > 0 and math.floor(Stats.fish / hours) or 0
-            
+
             StatsLabels.Runtime:SetText('Runtime: ' .. math.floor(runtime) .. 's')
             StatsLabels.Casts:SetText('Casts: ' .. Stats.casts)
             StatsLabels.Fish:SetText('Fish: ' .. Stats.fish)
             StatsLabels.Failed:SetText('Failed: ' .. Stats.failed)
             StatsLabels.Pauses:SetText('Pauses: ' .. Stats.pauses)
             StatsLabels.Sells:SetText('Sells: ' .. Stats.sells)
-            StatsLabels.Resets:SetText('Resets: ' .. Stats.stuckResets)  -- NEW!
+            StatsLabels.Resets:SetText('Resets: ' .. Stats.stuckResets)
+            StatsLabels.SpotRotations:SetText('Spot Rotations: ' .. Stats.spotRotations)
             StatsLabels.FishPerHour:SetText('Fish/Hour: ' .. fishPerHour)
         end)
     end
 end)
 
--- UI Settings
+-- ========== UI Settings ==========
 ThemeManager:SetLibrary(Library)
 SaveManager:SetLibrary(Library)
 
@@ -1667,8 +1774,9 @@ SaveManager:SetFolder('AutoFishing/configs')
 SaveManager:BuildConfigSection(Tabs['UI Settings'])
 ThemeManager:ApplyToTab(Tabs['UI Settings'])
 
--- Initialize
-print("=== INITIALIZING v7.4 ===")
+-- ==================== INITIALIZE ====================
+
+print("=== INITIALIZING v8.0 ===")
 print("→ Please wait...")
 task.wait(1)
 
@@ -1691,30 +1799,36 @@ task.wait(0.3)
 monitorRodChanges()
 print("  ✓ All loops started")
 
--- Set initial state
 task.wait(0.5)
 setState("Script initialized")
 
 print("")
-print("=== AUTO FISHING v7.4 ULTIMATE ===")
+print("=== AUTO FISHING v8.0 ULTIMATE ===")
+print("✅ Multi-Platform Spot Rotation (3 spots)")
+print("✅ Anti Luck Decay system")
 print("✅ Auto rod change detection")
 print("✅ Position: -48.78, 0.62, -1285.83")
+print("✅ Spots: Original → +30 studs → +60 studs")
 print("✅ Character lock + Safe Mode")
-print("✅ Hold time: 0.1-2.0s")
 print("")
 print("📋 HOW TO START:")
-print("1. Click 'Enable Auto Fishing' toggle")
-print("2. Script will auto-equip rod")
-print("3. Fishing starts automatically!")
+print("1. Enable 'Use Safe Fishing Spot'")
+print("2. Enable 'Spot Rotation'")
+print("3. Click 'Enable Auto Fishing' toggle")
+print("4. Script rotates spots every 5 catches!")
 print("")
 print("⚠ If stuck on 'Ready':")
 print("- Click 'Force Cast Now' button")
 print("- Or disable/re-enable toggle")
 print("")
-Library:Notify('🎣 v7.4 Ready! Click Enable toggle', 5)
+Library:Notify('🎣 v8.0 Ready! Spot Rotation enabled', 5)
 
 Library:OnUnload(function()
     print('Unloaded')
+    removeAllPlatforms()
+    if CharacterLocked then
+        unlockCharacter()
+    end
     Library.Unloaded = true
 end)
 
